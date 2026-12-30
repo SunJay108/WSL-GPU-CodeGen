@@ -71,8 +71,7 @@ def warm_up():
     """Prime the classifier slot so the first real question is not slow."""
     for _ in range(60):
         try:
-            filter.topic_check("prompt", filter.PROMPT_TOPIC_SYSTEM, filter.PROMPT_TOPIC_EXAMPLES,
-                               filter.topic_input("How do I reverse a list in Python?"), filter.PROMPT_LABELS)
+            filter.check_prompt_topic("How do I reverse a list in Python?")
             log.info("Topic classifier warmed up")
             return
         except Exception:

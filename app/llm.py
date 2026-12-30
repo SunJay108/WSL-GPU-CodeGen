@@ -1,5 +1,5 @@
 import json
-from typing import Callable, Iterator, List, Optional, Sequence
+from typing import Callable, Iterator, List, Optional, Sequence, Tuple
 
 import requests
 
@@ -91,10 +91,15 @@ def stream_chat(messages: List[dict], max_tokens: int, should_stop: Callable[[],
                     yield chunk
 
 
-def classify(system: str, examples: Sequence[tuple], content: str, labels: Sequence[str]) -> Optional[str]:
+def classify(system: str, examples: Sequence[tuple], content: str, grammar: str,
+             choice: Tuple[str, str]) -> Tuple[str, Optional[float]]:
     """
-    Single-label classification with the coder model. Output is constrained to
-    `labels` by a GBNF grammar. Returns None if the answer cannot be parsed.
+    Classification with the coder model. The output is constrained by a GBNF
+    grammar; the caller still validates it, since a reply can be cut short.
+
+    Also returns how strongly the model leans to choice[0] over choice[1] at the
+    point where it picked one of them (difference of log-probabilities), or None
+    if it picked neither. Raises PromptTooLong if the input overflows the slot.
     """
     messages = [{"role": "system", "content": system}]
     for example, label in examples:
@@ -105,13 +110,32 @@ def classify(system: str, examples: Sequence[tuple], content: str, labels: Seque
         "model": LLAMA_MODEL,
         "messages": messages,
         "temperature": 0,
-        "max_tokens": 8,
-        "grammar": "root ::= " + " | ".join(f'"{label}"' for label in labels),
+        "max_tokens": 16,
+        "logprobs": True,
+        "top_logprobs": 10,
+        "grammar": grammar,
         "id_slot": CLASSIFIER_SLOT,
         "cache_prompt": True,
     }
     response = requests.post(f"{LLAMA_URL}/v1/chat/completions", json=payload, timeout=(10, 300))
+    if response.status_code == 400 and "exceed_context_size" in response.text:
+        raise PromptTooLong("The text to classify does not fit the classifier's context.")
     response.raise_for_status()
 
-    answer = (response.json()["choices"][0]["message"].get("content") or "").strip()
-    return answer if answer in labels else None
+    result = response.json()["choices"][0]
+    text = (result["message"].get("content") or "").strip()
+    return text, lean(result["logprobs"]["content"], choice)
+
+
+def lean(tokens: List[dict], choice: Tuple[str, str]) -> Optional[float]:
+    def starts(word: str, token: str) -> bool:
+        return bool(token.strip()) and word.startswith(token.strip())
+
+    for position in tokens[1:]:
+        if any(starts(word, position["token"]) for word in choice):
+            first, second = (
+                max((t["logprob"] for t in position["top_logprobs"] if starts(word, t["token"])), default=-20.0)
+                for word in choice
+            )
+            return first - second
+    return None
