@@ -43,6 +43,11 @@ ALLOW_SIGNUP = env_bool("ALLOW_SIGNUP", False)
 # =========================================
 
 REQUIRE_ENGLISH = env_bool("REQUIRE_ENGLISH", True)
+# Content domains the topic classifier lets through (names in filter.DOMAINS).
+# SOFTWARE is always allowed; add e.g. "SCIENCE,GEOGRAPHY" to relax the filter.
+ALLOWED_DOMAINS = {"SOFTWARE"} | {
+    name.strip().upper() for name in os.getenv("ALLOWED_DOMAINS", "").split(",") if name.strip()
+}
 # Qwen3Guard rates content Safe / Controversial / Unsafe. Unsafe is always blocked.
 BLOCK_CONTROVERSIAL = env_bool("BLOCK_CONTROVERSIAL", True)
 # Consecutive Unsafe tokens from Qwen3Guard-Stream that stop a streaming answer.
